@@ -33,6 +33,8 @@ Everything goes through `make`. Run `make` on its own to list the targets.
 | `make check` | Check `public/` against the noindex and privacy rules |
 | `make deploy` | Run `check`, then deploy `public/` to Cloudflare Pages |
 | `make pull ID=<id>` | Download a page from the site into `public/p/`, or every page listed in a file with `IDS=<file>` |
+| `make backup` | Mirror every page and `.hidden` into a private git repository at `CUBBY_BACKUP_DIR`, commit, and push |
+| `make restore` | Copy pages from the backup into `public/p/`; `FORCE=1` overwrites existing pages |
 | `make remove ID=<id>` | Move a page folder to `.trash/` |
 | `make deployments` | List the project's deployments on Cloudflare |
 | `make delete-deployment DEPLOYMENT=<id>` | Delete one deployment |
@@ -58,6 +60,7 @@ scripts/
   check.py         used by `make check`
   deploy.sh        used by `make deploy`
   pull.py          used by `make pull`
+  backup.py        used by `make backup` and `make restore`
 ```
 
 Never keep a list of page URLs, or notes about them, inside `public/`.
@@ -92,7 +95,7 @@ If the Pages project doesn't exist yet, create it once:
 make create-project
 ```
 
-`public/p/` is in `.gitignore`, because the folder names under it are the secret URLs. Pages never go into git, so back them up yourself. As long as you still have their ids, `make pull` can download them from the site again. See [Pull pages back](#pull-pages-back).
+`public/p/` is in `.gitignore`, because the folder names under it are the secret URLs. Pages never go into cubby's git repository, so back them up elsewhere: `make backup` mirrors them into a separate private repository (see [Back up pages to a private git repo](#back-up-pages-to-a-private-git-repo)). As long as you still have their ids, `make pull` can also download them from the site again. See [Pull pages back](#pull-pages-back).
 
 ## Configuration
 
@@ -102,6 +105,7 @@ The Makefile reads `.env.local`, which git ignores. Start from `.env.example`. W
 |---|---|
 | `CUBBY_PAGES_PROJECT`, or `PROJECT=` on the make command line | Cloudflare Pages project name. Required by `deploy`, `deployments`, `delete-deployment` and `create-project`. |
 | `CUBBY_BASE_URL`, or `BASE_URL=` | Base URL that `make list` prints and `make pull` downloads from. Defaults to `https://<project>.pages.dev`. Set it if you use a custom domain, or if Cloudflare gave the project a different pages.dev subdomain. |
+| `CUBBY_BACKUP_DIR` | Optional. Top folder of a git checkout outside the cubby folder, used by `make backup` and `make restore`. Unset, nothing is backed up. See [Back up pages to a private git repo](#back-up-pages-to-a-private-git-repo). |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Optional. Authenticate Wrangler without `make login`, for example in CI. Export them in the shell; the Makefile doesn't pass `.env.local` values on to Wrangler. Never commit them. |
 
 Values in `.env.local` override variables exported in the shell, and `PROJECT=` / `BASE_URL=` on the make command line override both. `make` shows the values in effect.
@@ -156,6 +160,14 @@ make check
 - every HTML file has a doctype, a charset, and `noindex` / `no-referrer` meta tags
 - no served file outside `public/p/` mentions a page path
 - `.hidden`, if it exists, can be read and holds only page ids, and git still ignores it
+- nothing under `public/` is a symlink, because Wrangler follows symlinks and can upload files from outside `public/`
+- nothing under `public/` is named `.git`, `.gitmodules`, `.gitignore`, `.gitattributes` or `.github`, because a dashboard upload would publish it
+- no tracked file in the repository contains a page id, from `public/p/` or `.hidden` (it names the files, never the ids)
+- git still ignores `public/p/` and `.trash/`, and tracks no files in them
+- there is no `.gitmodules` in the repository
+- `CUBBY_BACKUP_DIR`, if set, is outside the cubby folder
+
+If git isn't installed, the git checks become warnings.
 
 It warns about `.DS_Store` files, which a dashboard upload would publish. It also warns, with their number, when hidden pages are in `public/p/`, because a dashboard upload would publish them too.
 
@@ -170,6 +182,8 @@ After `make check` passes, `scripts/deploy.sh`:
 - uploads a copy of `public/` without `.DS_Store` files and without the pages listed in `.hidden`
 - tags the deployment with the current git branch and commit
 - warns when the tracked files in `public/` have uncommitted changes
+- leaves out `.git`, `.gitmodules`, `.gitignore`, `.gitattributes` and `.github`, although `make check` already refuses them
+- reminds you to run `make backup` when `CUBBY_BACKUP_DIR` is set. A deploy never backs up on its own.
 
 Deploying from `main` updates the live site, because `make create-project` sets `main` as the production branch. Any other branch creates a preview deployment. If you created the project in the dashboard instead, check its production branch there.
 
@@ -264,6 +278,57 @@ Cloudflare Pages has no way to list or download the files of a deployment, so yo
 - Pages that already exist locally are skipped. Add `FORCE=1` to overwrite their files with the version on the site. Local files that the site didn't return are kept.
 - `make list` shows the day you pulled a page as its date added. With `FORCE=1`, an existing page keeps its date.
 - To pull from an older deployment, such as one that still serves a page you removed, add `BASE_URL=https://<hash>.<project>.pages.dev`.
+
+## Back up pages to a private git repo
+
+`make backup` keeps a copy of every page in a separate git repository, outside the cubby folder. `public/p/` stays the only copy you work in. The backup is a one-way mirror.
+
+### Set up
+
+1. On GitHub, create a **private** repository under your personal account, for example `cubby-backup`. Don't add collaborators. In its settings, turn off Actions and Pages.
+2. Review the GitHub Apps, OAuth apps and tokens that have access to **all repositories** of your account. Each of them can read the backup, and with it every page URL.
+3. Clone the repository outside the cubby folder, and set its path in `.env.local`:
+
+   ```text
+   CUBBY_BACKUP_DIR=/Users/you/cubby-backup
+   ```
+
+4. Install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`. `make backup` uses it to confirm the repository is private before each push.
+
+With `CUBBY_BACKUP_DIR` unset, nothing is backed up and nothing else changes.
+
+### Back up
+
+```bash
+make backup
+```
+
+It refuses to run unless `CUBBY_BACKUP_DIR` is the top folder of a git checkout outside the cubby folder, isn't a checkout of cubby itself, and has no remote in common with cubby. Then it:
+
+- mirrors `public/p/` into `p/` in the backup, deleting what you removed locally and leaving out `.DS_Store` and `._*` files. Every page is included, hidden ones too.
+- copies `.hidden` into the backup, or deletes the backup's copy when you have no `.hidden`
+- writes `pages.tsv`, a manifest with each page's id, date added (the folder time that `make list` shows) and title
+- commits everything as `backup <date>: <n> pages`, or makes no commit when nothing changed
+- pushes to `origin` only after `gh repo view` says the GitHub repository is `PRIVATE`. In every other case, such as a public or internal repository, a remote that isn't on GitHub, no `origin`, or `gh` missing or signed out, it keeps the commit in the local checkout, prints a warning, and exits with an error.
+
+It prints counts, never page ids. Run it after you add, change, hide or remove pages; `make deploy` reminds you.
+
+It stops without changing anything when `public/p/` holds a symlink or a `.git*` file or folder, or when `public/p/` has no pages but the backup has some, which happens on a fresh clone before `make restore`. Symlinks are refused rather than copied: `make check` refuses them in `public/` too, and a symlink in the backup would point at a file that isn't backed up.
+
+### Restore
+
+```bash
+make restore
+```
+
+It copies pages from the backup into `public/p/`, for example on a new machine. Pages that already exist locally are skipped; add `FORCE=1` to overwrite their files with the backup's version. As with `make pull`, local files that the backup doesn't have are kept. Each restored page gets its date added back from `pages.tsv`. The backup's `.hidden` is restored only when you have no local `.hidden`. It refuses to run when `CUBBY_BACKUP_DIR` isn't valid, or when the backup holds a symlink or a `.git*` file or folder.
+
+### What to know
+
+- **The backup holds hidden pages**, and their ids in `.hidden`. Anyone who can read the repository can open every page.
+- **Removing or hiding a page doesn't erase it from the backup.** The next backup deletes or marks it, but earlier commits still hold it. Erasing it for real means rewriting the repository's history and force-pushing. This version has no command for that.
+- **Encrypting the repository with a tool such as git-crypt wouldn't hide the ids.** It encrypts file contents, but folder names, which are the page ids, stay plain text.
+- **The mirror is one-way.** Edits you make inside the backup checkout are overwritten by the next `make backup`. Change pages in `public/p/`.
 
 ## Troubleshooting
 

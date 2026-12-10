@@ -33,6 +33,8 @@
 | `make check` | 依 noindex 與隱私規則檢查 `public/` |
 | `make deploy` | 執行 `check`，再把 `public/` 部署到 Cloudflare Pages |
 | `make pull ID=<id>` | 從網站把頁面下載回 `public/p/`；用 `IDS=<檔案>` 可下載檔案裡列出的所有頁面 |
+| `make backup` | 把所有頁面和 `.hidden` 鏡像到 `CUBBY_BACKUP_DIR` 的私人 git repository，commit 後 push |
+| `make restore` | 從備份把頁面複製回 `public/p/`；`FORCE=1` 會覆蓋已存在的頁面 |
 | `make remove ID=<id>` | 把一個頁面資料夾移到 `.trash/` |
 | `make deployments` | 列出專案在 Cloudflare 上的部署 |
 | `make delete-deployment DEPLOYMENT=<id>` | 刪除一個部署 |
@@ -58,6 +60,7 @@ scripts/
   check.py         供 `make check` 使用
   deploy.sh        供 `make deploy` 使用
   pull.py          供 `make pull` 使用
+  backup.py        供 `make backup` 和 `make restore` 使用
 ```
 
 絕對不要在 `public/` 裡放頁面網址清單或相關筆記。
@@ -92,7 +95,7 @@ make login
 make create-project
 ```
 
-`public/p/` 已列在 `.gitignore` 中，因為底下的資料夾名稱就是秘密網址。頁面永遠不會進入 git，請自行備份。只要還留著頁面 id，就能用 `make pull` 從網站下載回來，詳見[從網站拉回頁面](#從網站拉回頁面)。
+`public/p/` 已列在 `.gitignore` 中，因為底下的資料夾名稱就是秘密網址。頁面永遠不會進入 cubby 的 git repository，所以請備份到別處：`make backup` 會把它們鏡像到另一個私人 repository（詳見[把頁面備份到私人 git repo](#把頁面備份到私人-git-repo)）。只要還留著頁面 id，也能用 `make pull` 從網站下載回來，詳見[從網站拉回頁面](#從網站拉回頁面)。
 
 ## 設定
 
@@ -102,6 +105,7 @@ Makefile 會讀取 `.env.local`，git 會忽略這個檔案。請從 `.env.examp
 |---|---|
 | `CUBBY_PAGES_PROJECT`，或在 make 命令列傳入 `PROJECT=` | Cloudflare Pages 專案名稱。`deploy`、`deployments`、`delete-deployment` 和 `create-project` 都需要它。 |
 | `CUBBY_BASE_URL`，或 `BASE_URL=` | `make list` 印出、`make pull` 下載時使用的基本網址，預設為 `https://<project>.pages.dev`。使用自訂網域，或 Cloudflare 給專案的 pages.dev 子網域不同時，請設定此值。 |
+| `CUBBY_BACKUP_DIR` | 選用。cubby 資料夾以外某個 git checkout 的最上層資料夾，供 `make backup` 和 `make restore` 使用。未設定時不會備份任何東西。詳見[把頁面備份到私人 git repo](#把頁面備份到私人-git-repo)。 |
 | `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID` | 選用。不透過 `make login` 讓 Wrangler 驗證身分，例如在 CI 中。請在 shell 中 export；Makefile 不會把 `.env.local` 的值傳給 Wrangler。絕對不要 commit 這些值。 |
 
 `.env.local` 的值會覆蓋 shell 中 export 的變數，而 make 命令列上的 `PROJECT=` / `BASE_URL=` 又會覆蓋兩者。執行 `make` 可看到目前生效的值。
@@ -156,6 +160,14 @@ make check
 - 每個 HTML 檔案都有 doctype、charset，以及 `noindex` / `no-referrer` meta 標籤
 - `public/p/` 以外的公開檔案都沒有提到頁面路徑
 - `.hidden` 如果存在，必須可以讀取、只含頁面 id，而且仍被 git 忽略
+- `public/` 底下沒有 symlink，因為 Wrangler 會跟隨 symlink，可能上傳 `public/` 以外的檔案
+- `public/` 底下沒有名為 `.git`、`.gitmodules`、`.gitignore`、`.gitattributes` 或 `.github` 的檔案或資料夾，因為從 dashboard 上傳會把它們發布出去
+- repository 中被追蹤的檔案都不含頁面 id（來自 `public/p/` 或 `.hidden`）；它只列出檔名，絕不印出 id
+- git 仍然忽略 `public/p/` 和 `.trash/`，而且沒有追蹤其中任何檔案
+- repository 中沒有 `.gitmodules`
+- `CUBBY_BACKUP_DIR` 如果有設定，必須在 cubby 資料夾之外
+
+沒有安裝 git 時，與 git 相關的檢查會改為警告。
 
 它也會對 `.DS_Store` 檔案發出警告，因為從 dashboard 上傳時會把它們一起發布。`public/p/` 裡有隱藏頁面時，它也會列出隱藏頁面的數量並發出警告，因為從 dashboard 上傳同樣會把它們發布出去。
 
@@ -170,6 +182,8 @@ make deploy
 - 上傳一份排除 `.DS_Store` 檔案、也排除 `.hidden` 所列頁面的 `public/` 副本
 - 以目前的 git 分支與 commit 標記這次部署
 - 當 `public/` 中被追蹤的檔案有未 commit 的變更時發出警告
+- 排除 `.git`、`.gitmodules`、`.gitignore`、`.gitattributes` 和 `.github`（`make check` 本來就會拒絕它們）
+- 有設定 `CUBBY_BACKUP_DIR` 時，提醒你執行 `make backup`。部署本身永遠不會自動備份。
 
 從 `main` 部署會更新正式網站，因為 `make create-project` 把 `main` 設為正式環境分支。其他分支則會建立預覽部署。如果你是在 dashboard 建立專案，請到那裡確認它的正式環境分支。
 
@@ -264,6 +278,57 @@ Cloudflare Pages 無法列出或下載某次部署的檔案，所以你必須提
 - 本機已經存在的頁面會被跳過。加上 `FORCE=1` 會用網站上的版本覆蓋它們的檔案，網站沒有回傳的本機檔案會保留。
 - `make list` 會以拉回的那天作為頁面的新增日期。使用 `FORCE=1` 時，已存在的頁面會保留原本的日期。
 - 要從較舊的部署拉取，例如某個仍提供你已移除頁面的部署，請加上 `BASE_URL=https://<hash>.<project>.pages.dev`。
+
+## 把頁面備份到私人 git repo
+
+`make backup` 會把每個頁面複製一份到 cubby 資料夾以外的另一個 git repository。你平常工作的副本仍然只有 `public/p/`，備份是單向鏡像。
+
+### 設定
+
+1. 在 GitHub 上，於你的個人帳號下建立一個**私人** repository，例如 `cubby-backup`。不要加入協作者。在它的設定中關閉 Actions 和 Pages。
+2. 檢查帳號中可以存取**所有 repository** 的 GitHub App、OAuth app 和 token。它們每一個都能讀取備份，也就能拿到所有頁面網址。
+3. 把 repository clone 到 cubby 資料夾以外的地方，並在 `.env.local` 設定它的路徑：
+
+   ```text
+   CUBBY_BACKUP_DIR=/Users/you/cubby-backup
+   ```
+
+4. 安裝 [GitHub CLI](https://cli.github.com/)，並執行 `gh auth login` 登入。`make backup` 每次 push 前都會用它確認 repository 是私人的。
+
+沒有設定 `CUBBY_BACKUP_DIR` 時，不會備份任何東西，其他行為也都不變。
+
+### 備份
+
+```bash
+make backup
+```
+
+只有在 `CUBBY_BACKUP_DIR` 是 cubby 資料夾以外某個 git checkout 的最上層資料夾、不是 cubby 本身的 checkout，而且沒有和 cubby 共用任何 remote 時才會執行。接著它會：
+
+- 把 `public/p/` 鏡像到備份中的 `p/`：本機已移除的會一併刪除，並排除 `.DS_Store` 和 `._*` 檔案。所有頁面都會備份，包括隱藏的頁面。
+- 把 `.hidden` 複製到備份；本機沒有 `.hidden` 時，會刪除備份中的副本
+- 寫入 `pages.tsv`：一份列出每個頁面 id、新增日期（`make list` 顯示的資料夾時間）和標題的清單
+- 以 `backup <日期>: <n> pages` 為訊息 commit 所有變更；沒有任何變更時不會 commit
+- 只有在 `gh repo view` 回報 GitHub repository 是 `PRIVATE` 時，才會 push 到 `origin`。其他所有情況，例如 public 或 internal 的 repository、不在 GitHub 上的 remote、沒有 `origin`、沒有安裝 `gh` 或尚未登入，都會把 commit 留在本機 checkout、印出警告，並以錯誤結束。
+
+它只會印出數量，絕不印出頁面 id。每次新增、修改、隱藏或移除頁面後都請執行；`make deploy` 會提醒你。
+
+如果 `public/p/` 裡有 symlink 或 `.git*` 檔案或資料夾，或 `public/p/` 沒有頁面但備份裡有（例如剛 clone、還沒執行 `make restore`），它會停止，不做任何變更。Symlink 會被拒絕而不是被複製：`make check` 同樣不允許 `public/` 裡有 symlink，而且備份裡的 symlink 會指向沒有被備份的檔案。
+
+### 還原
+
+```bash
+make restore
+```
+
+它會從備份把頁面複製回 `public/p/`，例如換了新電腦的時候。本機已經存在的頁面會被跳過；加上 `FORCE=1` 會用備份的版本覆蓋它們的檔案。和 `make pull` 一樣，備份裡沒有的本機檔案會保留。每個還原的頁面都會依 `pages.tsv` 取回原本的新增日期。只有在本機沒有 `.hidden` 時，才會還原備份中的 `.hidden`。`CUBBY_BACKUP_DIR` 無效，或備份中有 symlink 或 `.git*` 檔案或資料夾時，它會拒絕執行。
+
+### 注意事項
+
+- **備份包含隱藏頁面**，以及記在 `.hidden` 裡的 id。能讀取這個 repository 的人就能開啟每一個頁面。
+- **移除或隱藏頁面，不會把它從備份中抹除。** 下一次備份會刪除或標記它，但較早的 commit 仍然保有它。要真正抹除，必須改寫 repository 的歷史並 force push。這個版本沒有提供這樣的指令。
+- **用 git-crypt 之類的工具加密 repository，也藏不住 id。** 它加密的是檔案內容，而資料夾名稱，也就是頁面 id，仍然是明文。
+- **鏡像是單向的。** 你在備份 checkout 裡做的修改，會在下一次 `make backup` 時被覆蓋。請在 `public/p/` 修改頁面。
 
 ## 疑難排解
 

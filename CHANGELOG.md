@@ -2,6 +2,18 @@
 
 All notable changes to cubby are recorded here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.4.0] - 2026-12-10
+
+### Added
+
+- `make backup` mirrors every page, hidden ones included, and `.hidden` into a separate git checkout set by `CUBBY_BACKUP_DIR`, writes a `pages.tsv` manifest with each page's date added and title, and commits with a message that holds no page id. It pushes only when `gh` confirms the GitHub repository is private; otherwise it keeps the local commit, warns and exits with an error. It refuses a backup folder that isn't the top of a git checkout, lies inside the cubby folder, is a checkout of cubby, or shares a remote with cubby. It also refuses symlinks and `.git*` names in `public/p/`, and an empty `public/p/` when the backup has pages. Without `CUBBY_BACKUP_DIR`, nothing changes.
+- `make restore` copies pages from the backup into `public/p/` and sets each page's date added from the manifest. It skips pages that exist locally unless `FORCE=1`, and restores `.hidden` only when there is no local one.
+
+### Changed
+
+- `make check` fails on symlinks anywhere under `public/`, and on `.git`, `.gitmodules`, `.gitignore`, `.gitattributes` or `.github` under `public/`. It also fails when a tracked file contains a page id from `public/p/` or `.hidden`, when git no longer ignores `public/p/` or `.trash/` or tracks files in them, when the repository has a `.gitmodules`, and when `CUBBY_BACKUP_DIR` is inside the cubby folder.
+- `make deploy` leaves `.git*` names out of the upload, and reminds you to run `make backup` when `CUBBY_BACKUP_DIR` is set.
+
 ## [1.3.0] - 2026-12-10
 
 ### Added
@@ -45,6 +57,7 @@ All notable changes to cubby are recorded here. The format is based on [Keep a C
 - `make` targets to add, list, preview, check and deploy pages, remove a page, list and delete deployments, sign in to Cloudflare, and create the Pages project.
 - README in English and Traditional Chinese.
 
+[1.4.0]: https://github.com/g761007/cubby/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/g761007/cubby/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/g761007/cubby/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/g761007/cubby/compare/v1.0.0...v1.1.0
