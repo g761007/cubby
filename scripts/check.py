@@ -17,6 +17,10 @@ def rel(path):
     return path.relative_to(root).as_posix()
 
 
+def redact(text):
+    return re.sub(r"[0-9a-f]{32}", "<id>", text, flags=re.I)
+
+
 def tokens(value):
     return {t.strip() for t in (value or "").lower().split(",") if t.strip()}
 
@@ -71,10 +75,11 @@ for current, dirs, files in os.walk(public):
         path = Path(current) / name
         if path.is_symlink():
             errors.append(f"{rel(path)}: symlinks are not allowed in public/; Wrangler follows them"
-                          " and can upload files from outside public/")
-        elif name in GIT_NAMES:
+                          " and can upload files from outside public/. Replace the link with a real copy"
+                          " (e.g. cp -RL), or move the files in.")
+        elif name.lower() in GIT_NAMES:
             errors.append(f"{rel(path)}: git metadata does not belong in public/; a dashboard upload would publish it")
-    dirs[:] = [d for d in dirs if d not in GIT_NAMES and not (Path(current) / d).is_symlink()]
+    dirs[:] = [d for d in dirs if d.lower() not in GIT_NAMES and not (Path(current) / d).is_symlink()]
 
 # Page folders: 32-char lowercase hex ids, each with an index.html.
 ids = []
@@ -134,18 +139,30 @@ def git(*args):
     return proc.returncode, proc.stdout
 
 
-page_ids = sorted({i for i in ids if re.fullmatch(r"[0-9a-f]{32}", i)} | hidden)
+trash_dir = root / ".trash"
+trashed = {e.name for e in trash_dir.iterdir() if e.is_dir()} if trash_dir.is_dir() else set()
+page_ids = sorted({i for i in set(ids) | trashed if re.fullmatch(r"[0-9a-f]{32}", i)} | hidden)
 if page_ids:
     with tempfile.NamedTemporaryFile("w", prefix="cubby-ids.", encoding="utf-8") as id_list:
         id_list.write("".join(i + "\n" for i in page_ids))
         id_list.flush()
-        found = git("grep", "-l", "-F", "-f", id_list.name)
-    if found is None or found[0] not in (0, 1):
-        warnings.append("could not ask git whether tracked files mention a page id")
-    elif found[0] == 0:
-        names = found[1].split()
-        errors.append(f"{len(names)} tracked file(s) contain a page id, which would publish it with the repository: "
-                      + ", ".join(names))
+        tracked_hits = git("grep", "-l", "-F", "-f", id_list.name)
+        # --untracked adds files git doesn't track yet but would commit (ignored files stay out).
+        all_hits = git("grep", "-l", "--untracked", "-F", "-f", id_list.name)
+    if any(r is None or r[0] not in (0, 1) for r in (tracked_hits, all_hits)):
+        warnings.append("could not ask git whether files in the repository mention a page id")
+    else:
+        tracked_names = tracked_hits[1].splitlines()
+        untracked_names = [n for n in all_hits[1].splitlines() if n not in tracked_names]
+        if tracked_names:
+            errors.append(f"{len(tracked_names)} tracked file(s) contain a page id: " + ", ".join(tracked_names)
+                          + ". cubby is a public repository, so if such a file was ever pushed, treat the id as"
+                          " leaked: run make remove ID=<id> and add the page again with make new, which gives it"
+                          " a new id. Editing the file alone does not undo the leak.")
+        if untracked_names:
+            errors.append(f"{len(untracked_names)} untracked file(s) that git doesn't ignore contain a page id,"
+                          " so a git add would commit it: " + ", ".join(untracked_names)
+                          + ". Remove the id, or move the file out of the repository.")
 for path in ("public/p/", ".trash/"):
     result = git("check-ignore", "-q", "--no-index", path + "cubby-check")
     tracked = git("ls-files", "--", path)
@@ -162,8 +179,9 @@ if backup_value:
     backup_path = Path(os.path.expanduser(backup_value))
     backup_path = Path(os.path.realpath(backup_path if backup_path.is_absolute() else root / backup_path))
     real_root = Path(os.path.realpath(root))
-    if backup_path == real_root or real_root in backup_path.parents:
-        errors.append("CUBBY_BACKUP_DIR is inside the cubby folder; move the backup checkout outside it")
+    if backup_path == real_root or real_root in backup_path.parents or backup_path in real_root.parents:
+        errors.append("CUBBY_BACKUP_DIR is inside the cubby folder or contains it; move the backup checkout"
+                      " to a separate folder")
 
 
 def meta_content(html, name):
@@ -175,9 +193,13 @@ def meta_content(html, name):
 
 
 for page in sorted(public.rglob("*.html")):
-    raw = page.read_bytes()
-    html = raw.decode("utf-8", errors="replace")
     where = rel(page)
+    try:
+        raw = page.read_bytes()
+    except OSError as err:
+        errors.append(f"{redact(where)}: cannot be read ({err.strerror})")
+        continue
+    html = raw.decode("utf-8", errors="replace")
     if not re.match(r"\s*<!doctype html", html, re.I):
         errors.append(f"{where}: missing <!DOCTYPE html>")
     if not re.search(rb"<meta\b[^>]*charset", raw[:1024], re.I):

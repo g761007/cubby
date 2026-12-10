@@ -71,11 +71,16 @@ if [[ -e "$hidden_file" || -L "$hidden_file" ]]; then
 fi
 
 # Upload a clean copy: Finder's .DS_Store files list file names, which are page ids.
-# Git metadata never belongs on the site either (make check also refuses it).
+# Git metadata never belongs on the site either (make check also refuses it), in
+# any letter case: .GIT and .Gitignore are the same names on a macOS disk.
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 rsync -a --exclude '.DS_Store' --exclude '._*' \
-  --exclude '.git' --exclude '.gitmodules' --exclude '.gitignore' --exclude '.gitattributes' --exclude '.github' \
+  --exclude '.[Gg][Ii][Tt]' \
+  --exclude '.[Gg][Ii][Tt][Mm][Oo][Dd][Uu][Ll][Ee][Ss]' \
+  --exclude '.[Gg][Ii][Tt][Ii][Gg][Nn][Oo][Rr][Ee]' \
+  --exclude '.[Gg][Ii][Tt][Aa][Tt][Tt][Rr][Ii][Bb][Uu][Tt][Ee][Ss]' \
+  --exclude '.[Gg][Ii][Tt][Hh][Uu][Bb]' \
   ${excludes[@]+"${excludes[@]}"} "$public/" "$stage/"
 
 cd "$root"

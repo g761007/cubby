@@ -2,14 +2,15 @@
 """Mirror pages into a private git repository, or copy them back.
 
 Usage:
-  CUBBY_BACKUP_DIR=<dir> scripts/backup.py backup
+  CUBBY_BACKUP_DIR=<dir> scripts/backup.py backup [--force]
   CUBBY_BACKUP_DIR=<dir> scripts/backup.py restore [--force]
 
 CUBBY_BACKUP_DIR is the top of a git checkout outside cubby. `backup` mirrors
 public/p/ into <dir>/p/ (hidden pages included), copies .hidden, writes a
 manifest (pages.tsv) with each page's date added, commits, and pushes only when
 GitHub says the repository is private. `restore` copies pages back into
-public/p/ and sets their date added from the manifest.
+public/p/, sets their date added from the manifest, and adds the backup's
+hidden ids for those pages to the local .hidden.
 
 Folder names are the secret URLs, so this script prints counts, never ids.
 """
@@ -19,10 +20,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 pages_dir = root / "public" / "p"
+trash_dir = root / ".trash"
 hidden_file = root / ".hidden"
 PAGE_ID = re.compile(r"[0-9a-f]{32}")
 ANY_ID = re.compile(r"[0-9a-f]{32}", re.I)
@@ -146,9 +149,9 @@ def refuse_unsafe(folder, what):
         for name in dirs + files:
             if os.path.islink(os.path.join(current, name)):
                 links += 1
-            elif name in GIT_NAMES:
+            elif name.lower() in GIT_NAMES:
                 gitnames += 1
-        dirs[:] = [d for d in dirs if d not in GIT_NAMES and not os.path.islink(os.path.join(current, d))]
+        dirs[:] = [d for d in dirs if d.lower() not in GIT_NAMES and not os.path.islink(os.path.join(current, d))]
     if links:
         fail(f"{what} holds {links} symlink(s); replace them with real files or folders. Nothing changed.")
     if gitnames:
@@ -181,7 +184,8 @@ def push_gate(repo):
         match = GITHUB_URL.match(url.strip())
         if not match:
             return "origin is not a GitHub repository, so cubby cannot confirm it is private"
-        repo_name = f"{match.group(1)}/{match.group(2)}"
+        # A full URL names the host, so GH_HOST can't send gh to a different one than git pushes to.
+        repo_name = f"https://github.com/{match.group(1)}/{match.group(2)}"
         try:
             proc = subprocess.run(["gh", "repo", "view", repo_name, "--json", "visibility", "--jq", ".visibility"],
                                   capture_output=True, text=True, timeout=60)
@@ -195,7 +199,7 @@ def push_gate(repo):
     return None
 
 
-def backup():
+def backup(force):
     path = backup_dir()
     if shutil.which("rsync") is None:
         fail("rsync is required")
@@ -205,6 +209,14 @@ def backup():
     if not local and in_backup:
         fail(f"public/p/ has no pages but the backup has {len(in_backup)}; a backup now would delete them all. "
              "Run make restore first. Nothing changed.")
+    # Pages that are neither here nor in .trash/ were not removed with make remove,
+    # e.g. on a fresh clone that only has a new page. Don't mirror that loss.
+    local_names = {p.name for p in local}
+    unexplained = [p for p in in_backup if p.name not in local_names and not (trash_dir / p.name).is_dir()]
+    if not force and (len(unexplained) > 3 or 2 * len(unexplained) > len(in_backup)):
+        fail(f"a backup now would delete {len(unexplained)} of the backup's {len(in_backup)} page(s), which are "
+             "neither in public/p/ nor in .trash/. Run make restore first, or run make backup FORCE=1 "
+             "if you really deleted them. Nothing changed.")
     if os.path.lexists(hidden_file):
         try:
             hidden = hidden_file.read_bytes()
@@ -273,6 +285,33 @@ def read_manifest(path):
     return dates
 
 
+def read_hidden(file, what):
+    """Return the lines of a .hidden file ([] when missing); stop on one deploy.sh would refuse."""
+    if not os.path.lexists(file):
+        return []
+    try:
+        lines = file.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        fail(f"{what} exists but cannot be read; nothing changed")
+    if any(line.strip() and not PAGE_ID.fullmatch(line.strip()) for line in lines):
+        fail(f"{what} has a line that is not a 32-character lowercase page id; nothing changed")
+    return lines
+
+
+def write_hidden(lines):
+    """Replace .hidden the way hide.py does: a private temp file, synced, then swapped in."""
+    fd, tmp = tempfile.mkstemp(dir=root, prefix=".hidden.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("".join(line + "\n" for line in lines))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, hidden_file)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
 def restore(force):
     path = backup_dir()
     if shutil.which("rsync") is None:
@@ -284,12 +323,25 @@ def restore(force):
         fail("the backup has no pages in p/; nothing changed")
     dates = read_manifest(path)
     refuse_unsafe(pages_dir, "public/p/")
+    backup_hidden = {line.strip() for line in read_hidden(path / ".hidden", "the backup's .hidden") if line.strip()}
+    had_local = os.path.lexists(hidden_file)
+    local_lines = read_hidden(hidden_file, ".hidden")
+    to_copy = [p for p in pages if force or not os.path.lexists(pages_dir / p.name)]
+
+    # Mark pages hidden before copying them, so a failed copy never leaves a hidden page visible.
+    # Local ids are never removed. With no local .hidden, every backup id is taken, as before.
+    wanted = backup_hidden if not had_local else backup_hidden & {p.name for p in to_copy}
+    local_ids = {line.strip() for line in local_lines if line.strip()}
+    added = sorted(wanted - local_ids)
+    if added:
+        write_hidden(local_lines + added)
+
     pages_dir.mkdir(parents=True, exist_ok=True)
     counts = dict.fromkeys(("restored", "updated", "skipped"), 0)
     undated = 0
     for page in pages:
         dest = pages_dir / page.name
-        if os.path.lexists(dest) and not force:
+        if page not in to_copy:
             counts["skipped"] += 1
             continue
         existed = dest.exists()
@@ -304,20 +356,22 @@ def restore(force):
           + (" (FORCE=1 overwrites existing pages)" if counts["skipped"] else ""))
     if undated:
         print(f"warning: {undated} page(s) have no date in pages.tsv; they keep the backup folder's date", file=sys.stderr)
-
-    if (path / ".hidden").is_file():
-        if os.path.lexists(hidden_file):
-            print("Kept the local .hidden; the backup's copy was not restored.")
-        else:
-            shutil.copyfile(path / ".hidden", hidden_file)
-            print("Restored .hidden.")
+    print(f"Added {len(added)} hidden id(s) from the backup to .hidden." if added
+          else "No hidden ids to add to .hidden.")
 
 
 def main():
-    if len(sys.argv) == 2 and sys.argv[1] == "backup":
-        backup()
-    elif len(sys.argv) in (2, 3) and sys.argv[1] == "restore" and sys.argv[2:] in ([], ["--force"]):
-        restore(len(sys.argv) == 3)
+    # Line-buffer both streams so warnings and progress stay in order when piped.
+    sys.stdout.reconfigure(line_buffering=True)
+    sys.stderr.reconfigure(line_buffering=True)
+    if len(sys.argv) in (2, 3) and sys.argv[1] in ("backup", "restore") and sys.argv[2:] in ([], ["--force"]):
+        force = len(sys.argv) == 3
+        try:
+            backup(force) if sys.argv[1] == "backup" else restore(force)
+        except KeyboardInterrupt:
+            fail("interrupted", 130)
+        except Exception as err:  # paths in the message name pages, so print it redacted, without a traceback
+            fail(f"stopped by an unexpected {type(err).__name__}: {redact(str(err))}")
     else:
         sys.exit("usage: scripts/backup.py backup | restore [--force]")
 

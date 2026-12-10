@@ -70,7 +70,7 @@ pull: ## Download pages from the site: ID=<page id> or IDS=<file>; FORCE=1 overw
 	@python3 scripts/pull.py $(if $(filter 1,$(FORCE)),--force) $(if $(IDS),--ids-file "$(IDS)") "$(BASE_URL)" $(if $(ID),"$(ID)")
 
 backup: ## Mirror every page and .hidden into the git repo at CUBBY_BACKUP_DIR; push only if it is private
-	@CUBBY_BACKUP_DIR="$(CUBBY_BACKUP_DIR)" python3 scripts/backup.py backup
+	@CUBBY_BACKUP_DIR="$(CUBBY_BACKUP_DIR)" python3 scripts/backup.py backup $(if $(filter 1,$(FORCE)),--force)
 
 restore: ## Copy pages from the backup at CUBBY_BACKUP_DIR into public/p/; FORCE=1 overwrites
 	@CUBBY_BACKUP_DIR="$(CUBBY_BACKUP_DIR)" python3 scripts/backup.py restore $(if $(filter 1,$(FORCE)),--force)
