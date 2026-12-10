@@ -26,7 +26,9 @@ Everything goes through `make`. Run `make` on its own to list the targets.
 |---|---|
 | `make new SRC=page.html` | Add a page from an HTML file, or from a folder with `index.html` |
 | `make fix ID=<id>` | Re-add the doctype and meta tags after you replace a page's files; without `ID`, every page |
-| `make list` | List pages with the date added, title and URL |
+| `make list` | List pages with the date added, status (`visible` or `hidden`), title and URL |
+| `make hide ID=<id>` | Leave a page out of the next deploy; without `ID`, pick pages from a menu |
+| `make unhide ID=<id>` | Re-open a hidden page on the next deploy; without `ID`, pick pages from a menu |
 | `make preview` | Serve `public/` on localhost (`PORT=8000`) |
 | `make check` | Check `public/` against the noindex and privacy rules |
 | `make deploy` | Run `check`, then deploy `public/` to Cloudflare Pages |
@@ -43,6 +45,7 @@ Everything goes through `make`. Run `make` on its own to list the targets.
 Makefile           the entry point
 .env.example       settings template; copy it to .env.local
 .trash/            pages moved out by `make remove`, ignored by git
+.hidden            ids of pages hidden by `make hide`, one per line, ignored by git
 public/            deploy root: everything in here is publicly reachable
   _headers
   robots.txt
@@ -152,8 +155,9 @@ make check
 - every folder in `public/p/` is a 32-character hex id with an `index.html`
 - every HTML file has a doctype, a charset, and `noindex` / `no-referrer` meta tags
 - no served file outside `public/p/` mentions a page path
+- `.hidden`, if it exists, can be read and holds only page ids, and git still ignores it
 
-It warns about `.DS_Store` files, which a dashboard upload would publish.
+It warns about `.DS_Store` files, which a dashboard upload would publish. It also warns, with their number, when hidden pages are in `public/p/`, because a dashboard upload would publish them too.
 
 ## Deploy
 
@@ -163,13 +167,13 @@ make deploy
 
 After `make check` passes, `scripts/deploy.sh`:
 
-- uploads a copy of `public/` without `.DS_Store` files
+- uploads a copy of `public/` without `.DS_Store` files and without the pages listed in `.hidden`
 - tags the deployment with the current git branch and commit
 - warns when the tracked files in `public/` have uncommitted changes
 
 Deploying from `main` updates the live site, because `make create-project` sets `main` as the production branch. Any other branch creates a preview deployment. If you created the project in the dashboard instead, check its production branch there.
 
-You can also upload the `public` folder in the dashboard: open the project in Workers & Pages and select **Create a new deployment**. Dashboard uploads don't filter out `.DS_Store` files, so run `make check` first.
+You can also upload the `public` folder in the dashboard: open the project in Workers & Pages and select **Create a new deployment**. Dashboard uploads don't filter out `.DS_Store` files or hidden pages, so run `make check` first.
 
 Deploy to the same Pages project each time. A new project means a new domain, and every URL already shared stops working.
 
@@ -187,6 +191,29 @@ Unknown paths should return 404:
 curl -sI https://<project>.pages.dev/p/
 ```
 
+## Hide and re-open pages
+
+To take a page offline for now and keep its folder, hide it:
+
+```bash
+make hide ID=<page id>
+```
+
+To put it back online:
+
+```bash
+make unhide ID=<page id>
+```
+
+Without `ID`, both commands show a numbered menu with each page's date added, status, the first characters of its id, and title. Type the numbers of the pages you want, separated by spaces or commas. Press Enter without typing anything to cancel. `make hide` offers the visible pages, and `make unhide` the hidden ones.
+
+- **Takes effect only after a deploy.** When you run them in a terminal, both commands ask `Deploy now? [y/N]`. The default is no. Otherwise, run `make deploy` yourself.
+- **Where the state lives.** Hidden ids are kept in `.hidden` at the repository root, one per line. Git ignores it, and it sits outside `public/`, so it is never committed or deployed. Page folders stay in `public/p/`, and `make list` shows each page as `visible` or `hidden`.
+- **Deploy.** `make deploy` leaves hidden pages out of the upload and prints how many it left out. It warns about ids in `.hidden` that have no folder in `public/p/`. If `.hidden` can't be read, or has a line that isn't a 32-character lowercase page id, it stops without deploying, so a damaged list never republishes hidden pages.
+- **Same URL.** Re-opening a page keeps its id, so its URL doesn't change.
+- **Hiding is not revocation.** Each older deployment keeps its own `https://<hash>.<project>.pages.dev` URL and still serves a page you hid, until you delete that deployment. See [Remove a page](#remove-a-page). Hiding doesn't make a leaked link safe: anyone who had it may already have saved the page.
+- **Dashboard uploads publish hidden pages**, because their folders are still in `public/p/`. `make check` warns about this. Deploy with `make deploy`.
+
 ## Remove a page
 
 ```bash
@@ -194,6 +221,8 @@ make remove ID=<page id>
 ```
 
 This moves the page folder to `.trash/<id>/`, which git ignores and `make deploy` doesn't upload. Then run `make deploy`. If `.trash/<id>` already exists, `make remove` stops without changing anything.
+
+If the page was hidden, its id stays in `.hidden`. A page you restore from `.trash/` is therefore still hidden, and goes back online only after `make unhide`.
 
 To bring the page back, move it back and deploy again:
 
