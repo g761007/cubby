@@ -161,11 +161,11 @@ make check
 - no served file outside `public/p/` mentions a page path
 - `.hidden`, if it exists, can be read and holds only page ids, and git still ignores it
 - nothing under `public/` is a symlink, because Wrangler follows symlinks and can upload files from outside `public/`
-- nothing under `public/` is named `.git`, `.gitmodules`, `.gitignore`, `.gitattributes` or `.github`, because a dashboard upload would publish it
-- no tracked file in the repository contains a page id, from `public/p/` or `.hidden` (it names the files, never the ids)
+- nothing under `public/` is named `.git`, `.gitmodules`, `.gitignore`, `.gitattributes` or `.github`, in any letter case, because a dashboard upload would publish it
+- no tracked file, and no untracked file that git doesn't ignore, contains a page id from `public/p/`, `.trash/` or `.hidden` (it names the files, never the ids). cubby is a public repository: if a file with a page id was ever pushed, treat that id as leaked. Run `make remove ID=<id>` and add the page again with `make new`, which gives it a new id. Editing the file alone doesn't undo the leak.
 - git still ignores `public/p/` and `.trash/`, and tracks no files in them
 - there is no `.gitmodules` in the repository
-- `CUBBY_BACKUP_DIR`, if set, is outside the cubby folder
+- `CUBBY_BACKUP_DIR`, if set, is outside the cubby folder and doesn't contain it
 
 If git isn't installed, the git checks become warnings.
 
@@ -182,7 +182,7 @@ After `make check` passes, `scripts/deploy.sh`:
 - uploads a copy of `public/` without `.DS_Store` files and without the pages listed in `.hidden`
 - tags the deployment with the current git branch and commit
 - warns when the tracked files in `public/` have uncommitted changes
-- leaves out `.git`, `.gitmodules`, `.gitignore`, `.gitattributes` and `.github`, although `make check` already refuses them
+- leaves out `.git`, `.gitmodules`, `.gitignore`, `.gitattributes` and `.github`, in any letter case, although `make check` already refuses them
 - reminds you to run `make backup` when `CUBBY_BACKUP_DIR` is set. A deploy never backs up on its own.
 
 Deploying from `main` updates the live site, because `make create-project` sets `main` as the production branch. Any other branch creates a preview deployment. If you created the project in the dashboard instead, check its production branch there.
@@ -293,6 +293,10 @@ Cloudflare Pages has no way to list or download the files of a deployment, so yo
    CUBBY_BACKUP_DIR=/Users/you/cubby-backup
    ```
 
+   Use a repository only for this. `make backup` commits everything in the backup checkout, not just the pages.
+
+   `origin` must be a `git@github.com:<owner>/<repo>` or `https://github.com/<owner>/<repo>` URL. An ssh host alias such as `github-work:<owner>/<repo>` counts as a remote that isn't on GitHub, so the backup is never pushed.
+
 4. Install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`. `make backup` uses it to confirm the repository is private before each push.
 
 With `CUBBY_BACKUP_DIR` unset, nothing is backed up and nothing else changes.
@@ -309,11 +313,24 @@ It refuses to run unless `CUBBY_BACKUP_DIR` is the top folder of a git checkout 
 - copies `.hidden` into the backup, or deletes the backup's copy when you have no `.hidden`
 - writes `pages.tsv`, a manifest with each page's id, date added (the folder time that `make list` shows) and title
 - commits everything as `backup <date>: <n> pages`, or makes no commit when nothing changed
-- pushes to `origin` only after `gh repo view` says the GitHub repository is `PRIVATE`. In every other case, such as a public or internal repository, a remote that isn't on GitHub, no `origin`, or `gh` missing or signed out, it keeps the commit in the local checkout, prints a warning, and exits with an error.
+- pushes to `origin` only after `gh repo view https://github.com/<owner>/<repo>` says the GitHub repository is `PRIVATE`. In every other case, such as a public or internal repository, a remote that isn't on GitHub, no `origin`, or `gh` missing or signed out, it keeps the commit in the local checkout, prints a warning, and exits with an error.
 
 It prints counts, never page ids. Run it after you add, change, hide or remove pages; `make deploy` reminds you.
 
-It stops without changing anything when `public/p/` holds a symlink or a `.git*` file or folder, or when `public/p/` has no pages but the backup has some, which happens on a fresh clone before `make restore`. Symlinks are refused rather than copied: `make check` refuses them in `public/` too, and a symlink in the backup would point at a file that isn't backed up.
+It stops without changing anything when `public/p/` holds a symlink or a `.git*` file or folder, or when `public/p/` has no pages but the backup has some, which happens on a fresh clone before `make restore`.
+
+It also stops when the backup would lose pages that are neither in `public/p/` nor in `.trash/`, if there are more than 3 of them or they are more than half of the backup's pages. That happens, for example, when you add a page on a fresh clone and back up before `make restore`. Run `make restore` first. If you really deleted those pages, run `make backup FORCE=1`. Pages you removed with `make remove` are in `.trash/`, so they never trigger this.
+
+If a backup did delete pages by mistake, the repository's history still holds them. Find the last good commit, bring its files back into the backup checkout, and restore from it:
+
+```bash
+git -C "$CUBBY_BACKUP_DIR" log --oneline
+git -C "$CUBBY_BACKUP_DIR" checkout <commit> -- .
+make restore
+make backup
+```
+
+Symlinks are refused rather than copied: `make check` refuses them in `public/` too, and a symlink in the backup would point at a file that isn't backed up.
 
 ### Restore
 
@@ -321,7 +338,7 @@ It stops without changing anything when `public/p/` holds a symlink or a `.git*`
 make restore
 ```
 
-It copies pages from the backup into `public/p/`, for example on a new machine. Pages that already exist locally are skipped; add `FORCE=1` to overwrite their files with the backup's version. As with `make pull`, local files that the backup doesn't have are kept. Each restored page gets its date added back from `pages.tsv`. The backup's `.hidden` is restored only when you have no local `.hidden`. It refuses to run when `CUBBY_BACKUP_DIR` isn't valid, or when the backup holds a symlink or a `.git*` file or folder.
+It copies pages from the backup into `public/p/`, for example on a new machine. Pages that already exist locally are skipped; add `FORCE=1` to overwrite their files with the backup's version. As with `make pull`, local files that the backup doesn't have are kept. Each restored page gets its date added back from `pages.tsv`. For every page it restores or overwrites, it adds the page's id to your `.hidden` when the backup has it hidden, so the page stays hidden on the next deploy. It never removes ids from your `.hidden`, and prints how many it added, never the ids. When you have no `.hidden`, it creates one with every id from the backup's copy. It refuses to run when `CUBBY_BACKUP_DIR` isn't valid, or when the backup holds a symlink or a `.git*` file or folder.
 
 ### What to know
 
@@ -336,6 +353,8 @@ It copies pages from the backup into `public/p/`, for example on a new machine. 
 - **A `.DS_Store` file ends up in `public/`.** Finder creates these, and they list file names, which are page ids. `make deploy` leaves them out, and `make check` warns about them before a dashboard upload.
 - **An asset fails to load after deploy.** Use relative paths inside a page folder. With `X-Content-Type-Options: nosniff`, a stylesheet or script served with the wrong type is blocked.
 - **A third-party script appears in your pages.** Cloudflare Web Analytics injects one when it is enabled. Keep it disabled for this project.
+- **`make check` says a file under `public/` is a symlink.** Replace the link with a real copy, for example `cp -RL <link> <copy>`, or move the files into `public/`.
+- **`make check` says a tracked file contains a page id.** cubby is a public repository. If that file was ever pushed, treat the id as leaked: run `make remove ID=<id>`, add the page again with `make new` to give it a new id, and deploy. Editing the file alone doesn't undo the leak.
 - **Limits.** Dashboard uploads accept up to 1,000 files, and Wrangler accepts up to 20,000. Each file can be at most 25 MiB.
 
 ## License
