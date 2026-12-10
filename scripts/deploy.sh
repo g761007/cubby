@@ -37,10 +37,36 @@ if [[ "$branch" != main ]]; then
   echo "note: deploying as branch '$branch'; unless it is the project's production branch, this is a preview" >&2
 fi
 
+# Pages hidden with `make hide` stay in public/p/ but are left out of the upload.
+# Fail closed: an unreadable file, or a line that is not a page id, stops the
+# deploy, so a damaged list never republishes hidden pages. No file means none.
+hidden_file="$root/.hidden"
+excludes=()
+hidden_seen=" "
+if [[ -e "$hidden_file" ]]; then
+  [[ -f "$hidden_file" && -r "$hidden_file" ]] || { echo "error: .hidden exists but cannot be read" >&2; exit 1; }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    id="${line#"${line%%[![:space:]]*}"}"   # trim leading whitespace
+    id="${id%"${id##*[![:space:]]}"}"        # trim trailing whitespace
+    [[ -z "$id" ]] && continue
+    [[ "$id" =~ ^[0-9a-f]{32}$ ]] || { echo "error: .hidden: a line is not a 32-character lowercase page id; nothing deployed" >&2; exit 1; }
+    [[ "$hidden_seen" == *" $id "* ]] && continue
+    hidden_seen+="$id "
+    if [[ -d "$public/p/$id" ]]; then
+      excludes+=(--exclude "/p/$id/")
+    elif [[ -d "$root/.trash/$id" ]]; then
+      echo "warning: hidden page $id is in .trash/; it stays hidden if you restore it" >&2
+    else
+      echo "warning: hidden page $id has no folder in public/p/" >&2
+    fi
+  done < "$hidden_file"
+  echo "Leaving out $(( ${#excludes[@]} / 2 )) hidden page(s)."
+fi
+
 # Upload a clean copy: Finder's .DS_Store files list file names, which are page ids.
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-rsync -a --exclude '.DS_Store' --exclude '._*' "$public/" "$stage/"
+rsync -a --exclude '.DS_Store' --exclude '._*' ${excludes[@]+"${excludes[@]}"} "$public/" "$stage/"
 
 cd "$root"
 npx --yes wrangler@4 pages deploy "$stage" \

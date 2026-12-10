@@ -5,6 +5,9 @@
 public/p/
 # Pages moved out by `make remove`
 .trash/
+# Page ids hidden by `make hide` (and its temporary files)
+.hidden
+.hidden.*
 
 # Local settings, copied from .env.example
 .env.local
