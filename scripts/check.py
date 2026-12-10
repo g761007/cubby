@@ -77,10 +77,13 @@ if pages_dir.is_dir():
 # .hidden (outside public/) lists pages that deploy.sh leaves out of the upload.
 # It holds page ids, so it must stay ignored by git.
 hidden_file = root / ".hidden"
-ignored = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", ".hidden"], capture_output=True)
-if ignored.returncode == 1:
+try:
+    ignored = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", ".hidden"], capture_output=True).returncode
+except OSError:  # git is not installed
+    ignored = None
+if ignored == 1:
     errors.append(".hidden is not ignored by git; restore the .hidden lines in .gitignore")
-elif ignored.returncode != 0:
+elif ignored != 0:
     warnings.append("could not ask git whether .hidden is ignored")
 if os.path.lexists(hidden_file):
     hidden = set()

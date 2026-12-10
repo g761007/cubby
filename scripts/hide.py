@@ -47,6 +47,9 @@ def write_lines(lines):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write("".join(line + "\n" for line in lines))
+            # Reach the disk before the swap: an empty .hidden would mean every page is visible.
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, hidden_file)
     except BaseException:
         os.unlink(tmp)
@@ -79,7 +82,7 @@ def pick(action, candidates, hidden):
         return []
     chosen = []
     for token in tokens:
-        if not token.isdigit() or not 1 <= int(token) <= len(rows):
+        if not re.fullmatch(r"[0-9]+", token) or not 1 <= int(token) <= len(rows):
             sys.exit(f"error: '{token}' is not a number from 1 to {len(rows)}; nothing changed")
         page_id = rows[int(token) - 1][2]
         if page_id not in chosen:
@@ -112,7 +115,8 @@ def main():
         page_id = sys.argv[2]
         if not PAGE_ID.fullmatch(page_id):
             sys.exit(f"usage: make {action} [ID=<32-character page id>]")
-        if not (pages_dir / page_id).is_dir():
+        # A stale id (its page moved to .trash/ or deleted) can still be re-opened, to clear it.
+        if not (pages_dir / page_id).is_dir() and not (action == "unhide" and page_id in hidden):
             sys.exit(f"error: public/p/{page_id} does not exist")
         if action == "hide" and page_id in hidden:
             print("That page is already hidden. Nothing changed.")
@@ -140,6 +144,9 @@ def main():
     write_lines(lines)
     verb = "Hid" if action == "hide" else "Re-opened"
     print(f"{verb} {len(chosen)} page(s). This takes effect on the next deploy.")
+    if action == "unhide" and not all((pages_dir / i).is_dir() for i in chosen):
+        print("Its folder is not in public/p/, so there is nothing to publish now."
+              " If you restore it from .trash/, it goes online on the next deploy.")
     if action == "hide":
         print("Hiding is not revocation: older deployments keep serving these pages until you delete them"
               " (make deployments, then make delete-deployment).")

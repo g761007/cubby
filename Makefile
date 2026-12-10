@@ -33,14 +33,18 @@ fix: ## Re-add the doctype and meta tags after replacing a page's files: ID=<pag
 	@find "public/p/$(ID)" -name '*.html' -exec python3 scripts/add-meta.py {} +
 
 list: ## List pages with date added, status (visible or hidden), title and URL
-	@for dir in public/p/*/; do \
+	@hidden_ok=true; \
+	if [[ ( -e .hidden || -L .hidden ) && ! ( -f .hidden && -r .hidden ) ]]; then hidden_ok=false; fi; \
+	for dir in public/p/*/; do \
 	  [ -d "$$dir" ] || continue; \
 	  id=$$(basename "$$dir"); \
 	  title=$$(sed -n 's:.*<title>\(.*\)</title>.*:\1:p' "$$dir/index.html" | head -n 1); \
 	  added=$$(date -r "$$dir" +%F); \
 	  status=visible; grep -Eqs "^[[:space:]]*$$id[[:space:]]*$$" .hidden && status=hidden; \
+	  $$hidden_ok || status=unknown; \
 	  printf '%-11s %-8s %s\n            %s\n' "$$added" "$$status" "$${title:-(no title)}" "$(BASE_URL)/p/$$id/"; \
-	done
+	done; \
+	$$hidden_ok || { echo "error: .hidden exists but cannot be read, so each page's status is unknown" >&2; exit 1; }
 
 hide: ## Leave pages out of the next deploy: ID=<page id>, or pick from a menu
 	@[[ -z "$(ID)" || "$(ID)" =~ ^[0-9a-f]{32}$$ ]] || { echo "usage: make hide [ID=<32-character page id>]" >&2; exit 2; }

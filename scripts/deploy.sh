@@ -43,7 +43,10 @@ fi
 hidden_file="$root/.hidden"
 excludes=()
 hidden_seen=" "
-if [[ -e "$hidden_file" ]]; then
+left_out=0
+missing=0
+in_trash=0
+if [[ -e "$hidden_file" || -L "$hidden_file" ]]; then
   [[ -f "$hidden_file" && -r "$hidden_file" ]] || { echo "error: .hidden exists but cannot be read" >&2; exit 1; }
   while IFS= read -r line || [[ -n "$line" ]]; do
     id="${line#"${line%%[![:space:]]*}"}"   # trim leading whitespace
@@ -52,15 +55,19 @@ if [[ -e "$hidden_file" ]]; then
     [[ "$id" =~ ^[0-9a-f]{32}$ ]] || { echo "error: .hidden: a line is not a 32-character lowercase page id; nothing deployed" >&2; exit 1; }
     [[ "$hidden_seen" == *" $id "* ]] && continue
     hidden_seen+="$id "
-    if [[ -d "$public/p/$id" ]]; then
-      excludes+=(--exclude "/p/$id/")
-    elif [[ -d "$root/.trash/$id" ]]; then
-      echo "warning: hidden page $id is in .trash/; it stays hidden if you restore it" >&2
+    # No trailing slash: "/p/<id>/" would match only a real directory, not a symlink.
+    excludes+=(--exclude "/p/$id")
+    if [[ -e "$public/p/$id" || -L "$public/p/$id" ]]; then
+      left_out=$((left_out + 1))
     else
-      echo "warning: hidden page $id has no folder in public/p/" >&2
+      missing=$((missing + 1))
+      [[ -e "$root/.trash/$id" ]] && in_trash=$((in_trash + 1))
     fi
   done < "$hidden_file"
-  echo "Leaving out $(( ${#excludes[@]} / 2 )) hidden page(s)."
+  if (( missing > 0 )); then
+    echo "warning: $missing hidden id(s) have no folder in public/p/ ($in_trash of them are in .trash/); they stay hidden if restored" >&2
+  fi
+  echo "Leaving out $left_out hidden page(s)."
 fi
 
 # Upload a clean copy: Finder's .DS_Store files list file names, which are page ids.
