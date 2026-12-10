@@ -8,13 +8,13 @@ All notable changes to cubby are recorded here. The format is based on [Keep a C
 
 - `make hide ID=<id>` leaves a page out of the next deploy, and `make unhide ID=<id>` re-opens it with the same URL. Without `ID`, both show a numbered menu of pages to pick from. When run in a terminal, they ask whether to deploy now; the default is no.
 - Hidden page ids are kept in `.hidden` at the repository root, which git ignores. Page folders stay in `public/p/`.
-- `make deploy` leaves hidden pages out of the upload and prints how many. It stops without deploying when `.hidden` can't be read or has a line that isn't a page id, and warns about hidden ids with no page folder.
+- `make deploy` leaves hidden pages out of the upload and prints how many. It stops without deploying when `.hidden` can't be read or has a line that isn't a page id, and warns with the number of hidden ids that have no page folder.
 
 ### Changed
 
-- `make list` shows whether each page is visible or hidden.
+- `make list` shows whether each page is visible or hidden, or `unknown` with an error when `.hidden` can't be read.
 - `make check` fails when `.hidden` can't be read, has a line that isn't a page id, or is no longer ignored by git. It warns, with their number, when hidden pages are in `public/p/`, because a dashboard upload would publish them.
-- `make remove` keeps a hidden page's id in `.hidden`, so a page restored from `.trash/` stays hidden until `make unhide`.
+- `make remove` keeps a hidden page's id in `.hidden`, so a page restored from `.trash/` stays hidden until `make unhide`. `make unhide ID=<id>` also clears an id whose folder is gone.
 
 ## [1.2.0] - 2026-10-30
 

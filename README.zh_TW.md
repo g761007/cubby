@@ -64,7 +64,7 @@ scripts/
 
 ## 系統需求
 
-- macOS 或 Linux，需要 `bash`、`make`、`python3`、`openssl` 和 `rsync`。macOS 上的 `make` 由 Xcode Command Line Tools 提供。
+- macOS 或 Linux，需要 `bash`、`make`、Python 3.7 以上（`python3`）、`openssl` 和 `rsync`。macOS 上的 `make` 由 Xcode Command Line Tools 提供。
 - Node.js 22 以上，供 Wrangler 使用
 - 使用 Direct Upload 的 Cloudflare Pages 專案
 
@@ -208,8 +208,8 @@ make unhide ID=<page id>
 不加 `ID` 時，兩個指令都會顯示編號選單，列出每個頁面的新增日期、狀態、id 的前幾個字元和標題。輸入要處理的頁面編號，以空格或逗號分隔；什麼都不輸入直接按 Enter 就會取消。`make hide` 只列出顯示中的頁面，`make unhide` 只列出隱藏的頁面。
 
 - **要部署後才生效。** 在終端機執行時，兩個指令都會詢問 `Deploy now? [y/N]`，預設為否。否則請自行執行 `make deploy`。
-- **狀態存放的位置。** 隱藏的 id 記在 repository 根目錄的 `.hidden`，每行一個。git 會忽略它，而且它在 `public/` 之外，所以永遠不會被 commit 或部署。頁面資料夾仍留在 `public/p/`，`make list` 會把每個頁面標成 `visible` 或 `hidden`。
-- **部署。** `make deploy` 上傳時會排除隱藏頁面，並印出排除了幾個。`.hidden` 裡有 id 在 `public/p/` 找不到資料夾時，它會發出警告。如果 `.hidden` 無法讀取，或有一行不是 32 字元的小寫頁面 id，它會停止、不部署，所以損壞的清單不會讓隱藏頁面重新發布。
+- **狀態存放的位置。** 隱藏的 id 記在 repository 根目錄的 `.hidden`，每行一個。git 會忽略它，而且它在 `public/` 之外，所以永遠不會被 commit 或部署。頁面資料夾仍留在 `public/p/`，`make list` 會把每個頁面標成 `visible` 或 `hidden`。如果 `.hidden` 存在但無法讀取，`make list` 會顯示 `unknown` 並以錯誤結束。
+- **部署。** `make deploy` 上傳時會排除隱藏頁面，並印出排除了幾個。`.hidden` 裡有 id 在 `public/p/` 找不到資料夾時，它會發出警告，列出這類 id 的數量，以及其中幾個在 `.trash/`。如果 `.hidden` 無法讀取，或有一行不是 32 字元的小寫頁面 id，它會停止、不部署，所以損壞的清單不會讓隱藏頁面重新發布。
 - **網址不變。** 重新開放的頁面保留原本的 id，所以網址和之前一樣。
 - **隱藏不等於撤銷。** 每個較舊的部署都保有自己的 `https://<hash>.<project>.pages.dev` 網址，在你刪除該部署之前，仍然會提供你已隱藏的頁面。請參考[移除頁面](#移除頁面)。隱藏也無法讓已外流的連結變得安全：拿到連結的人可能早已存下頁面。
 - **從 dashboard 上傳會發布隱藏頁面**，因為它們的資料夾仍在 `public/p/`。`make check` 會對此發出警告。請用 `make deploy` 部署。
@@ -222,7 +222,7 @@ make remove ID=<page id>
 
 這會把頁面資料夾移到 `.trash/<id>/`。git 會忽略這個資料夾，`make deploy` 也不會上傳它。接著執行 `make deploy`。如果 `.trash/<id>` 已經存在，`make remove` 會停止，不做任何變更。
 
-如果頁面原本是隱藏的，它的 id 會留在 `.hidden`。因此從 `.trash/` 復原的頁面仍然是隱藏的，要執行 `make unhide` 後才會重新上線。
+如果頁面原本是隱藏的，它的 id 會留在 `.hidden`。因此從 `.trash/` 復原的頁面仍然是隱藏的，要執行 `make unhide` 後才會重新上線。如果頁面還在 `.trash/`、只想把它的 id 從 `.hidden` 移除，執行 `make unhide ID=<page id>` 即可；資料夾不在也能執行。
 
 要復原頁面，把它移回去再部署一次：
 

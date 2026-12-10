@@ -64,7 +64,7 @@ Never keep a list of page URLs, or notes about them, inside `public/`.
 
 ## Requirements
 
-- macOS or Linux with `bash`, `make`, `python3`, `openssl` and `rsync`. On macOS, the Xcode Command Line Tools provide `make`.
+- macOS or Linux with `bash`, `make`, Python 3.7 or later (`python3`), `openssl` and `rsync`. On macOS, the Xcode Command Line Tools provide `make`.
 - Node.js 22 or later, for Wrangler
 - A Cloudflare Pages project that uses Direct Upload
 
@@ -208,8 +208,8 @@ make unhide ID=<page id>
 Without `ID`, both commands show a numbered menu with each page's date added, status, the first characters of its id, and title. Type the numbers of the pages you want, separated by spaces or commas. Press Enter without typing anything to cancel. `make hide` offers the visible pages, and `make unhide` the hidden ones.
 
 - **Takes effect only after a deploy.** When you run them in a terminal, both commands ask `Deploy now? [y/N]`. The default is no. Otherwise, run `make deploy` yourself.
-- **Where the state lives.** Hidden ids are kept in `.hidden` at the repository root, one per line. Git ignores it, and it sits outside `public/`, so it is never committed or deployed. Page folders stay in `public/p/`, and `make list` shows each page as `visible` or `hidden`.
-- **Deploy.** `make deploy` leaves hidden pages out of the upload and prints how many it left out. It warns about ids in `.hidden` that have no folder in `public/p/`. If `.hidden` can't be read, or has a line that isn't a 32-character lowercase page id, it stops without deploying, so a damaged list never republishes hidden pages.
+- **Where the state lives.** Hidden ids are kept in `.hidden` at the repository root, one per line. Git ignores it, and it sits outside `public/`, so it is never committed or deployed. Page folders stay in `public/p/`, and `make list` shows each page as `visible` or `hidden`. If `.hidden` exists but can't be read, `make list` shows `unknown` and exits with an error.
+- **Deploy.** `make deploy` leaves hidden pages out of the upload and prints how many it left out. It warns, with their number, about ids in `.hidden` that have no folder in `public/p/`, and says how many of those are in `.trash/`. If `.hidden` can't be read, or has a line that isn't a 32-character lowercase page id, it stops without deploying, so a damaged list never republishes hidden pages.
 - **Same URL.** Re-opening a page keeps its id, so its URL doesn't change.
 - **Hiding is not revocation.** Each older deployment keeps its own `https://<hash>.<project>.pages.dev` URL and still serves a page you hid, until you delete that deployment. See [Remove a page](#remove-a-page). Hiding doesn't make a leaked link safe: anyone who had it may already have saved the page.
 - **Dashboard uploads publish hidden pages**, because their folders are still in `public/p/`. `make check` warns about this. Deploy with `make deploy`.
@@ -222,7 +222,7 @@ make remove ID=<page id>
 
 This moves the page folder to `.trash/<id>/`, which git ignores and `make deploy` doesn't upload. Then run `make deploy`. If `.trash/<id>` already exists, `make remove` stops without changing anything.
 
-If the page was hidden, its id stays in `.hidden`. A page you restore from `.trash/` is therefore still hidden, and goes back online only after `make unhide`.
+If the page was hidden, its id stays in `.hidden`. A page you restore from `.trash/` is therefore still hidden, and goes back online only after `make unhide`. To drop the id from `.hidden` while the page is still in `.trash/`, run `make unhide ID=<page id>`; it works even though the folder is gone.
 
 To bring the page back, move it back and deploy again:
 
