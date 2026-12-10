@@ -26,7 +26,9 @@
 |---|---|
 | `make new SRC=page.html` | 從 HTML 檔案，或含有 `index.html` 的資料夾新增頁面 |
 | `make fix ID=<id>` | 替換頁面檔案後，重新補上 doctype 和 meta 標籤；不加 `ID` 則處理所有頁面 |
-| `make list` | 列出頁面的新增日期、標題和網址 |
+| `make list` | 列出頁面的新增日期、狀態（`visible` 或 `hidden`）、標題和網址 |
+| `make hide ID=<id>` | 讓頁面不包含在下次部署中；不加 `ID` 則從選單挑選頁面 |
+| `make unhide ID=<id>` | 讓隱藏的頁面在下次部署時重新開放；不加 `ID` 則從選單挑選頁面 |
 | `make preview` | 在本機提供 `public/`（`PORT=8000`） |
 | `make check` | 依 noindex 與隱私規則檢查 `public/` |
 | `make deploy` | 執行 `check`，再把 `public/` 部署到 Cloudflare Pages |
@@ -43,6 +45,7 @@
 Makefile           入口
 .env.example       設定範本，複製成 .env.local 使用
 .trash/            `make remove` 移出的頁面，git 不追蹤
+.hidden            `make hide` 隱藏的頁面 id，每行一個，git 不追蹤
 public/            部署根目錄：這裡的所有內容都能公開存取
   _headers
   robots.txt
@@ -61,7 +64,7 @@ scripts/
 
 ## 系統需求
 
-- macOS 或 Linux，需要 `bash`、`make`、`python3`、`openssl` 和 `rsync`。macOS 上的 `make` 由 Xcode Command Line Tools 提供。
+- macOS 或 Linux，需要 `bash`、`make`、Python 3.7 以上（`python3`）、`openssl` 和 `rsync`。macOS 上的 `make` 由 Xcode Command Line Tools 提供。
 - Node.js 22 以上，供 Wrangler 使用
 - 使用 Direct Upload 的 Cloudflare Pages 專案
 
@@ -152,8 +155,9 @@ make check
 - `public/p/` 中的每個資料夾都是 32 字元的十六進位 id，且含有 `index.html`
 - 每個 HTML 檔案都有 doctype、charset，以及 `noindex` / `no-referrer` meta 標籤
 - `public/p/` 以外的公開檔案都沒有提到頁面路徑
+- `.hidden` 如果存在，必須可以讀取、只含頁面 id，而且仍被 git 忽略
 
-它也會對 `.DS_Store` 檔案發出警告，因為從 dashboard 上傳時會把它們一起發布。
+它也會對 `.DS_Store` 檔案發出警告，因為從 dashboard 上傳時會把它們一起發布。`public/p/` 裡有隱藏頁面時，它也會列出隱藏頁面的數量並發出警告，因為從 dashboard 上傳同樣會把它們發布出去。
 
 ## 部署
 
@@ -163,13 +167,13 @@ make deploy
 
 `make check` 通過後，`scripts/deploy.sh` 會：
 
-- 上傳一份排除 `.DS_Store` 檔案的 `public/` 副本
+- 上傳一份排除 `.DS_Store` 檔案、也排除 `.hidden` 所列頁面的 `public/` 副本
 - 以目前的 git 分支與 commit 標記這次部署
 - 當 `public/` 中被追蹤的檔案有未 commit 的變更時發出警告
 
 從 `main` 部署會更新正式網站，因為 `make create-project` 把 `main` 設為正式環境分支。其他分支則會建立預覽部署。如果你是在 dashboard 建立專案，請到那裡確認它的正式環境分支。
 
-你也可以在 dashboard 上傳 `public` 資料夾：在 Workers & Pages 中開啟專案，選擇 **Create a new deployment**。Dashboard 上傳不會過濾 `.DS_Store` 檔案，所以請先執行 `make check`。
+你也可以在 dashboard 上傳 `public` 資料夾：在 Workers & Pages 中開啟專案，選擇 **Create a new deployment**。Dashboard 上傳不會過濾 `.DS_Store` 檔案，也不會排除隱藏頁面，所以請先執行 `make check`。
 
 每次都部署到同一個 Pages 專案。換新專案就是換新網域，所有已分享出去的網址都會失效。
 
@@ -187,6 +191,29 @@ curl -sI https://<project>.pages.dev/p/<id>/
 curl -sI https://<project>.pages.dev/p/
 ```
 
+## 隱藏與重新開放頁面
+
+要暫時讓頁面下線、但保留它的資料夾，就把它隱藏：
+
+```bash
+make hide ID=<page id>
+```
+
+要讓它重新上線：
+
+```bash
+make unhide ID=<page id>
+```
+
+不加 `ID` 時，兩個指令都會顯示編號選單，列出每個頁面的新增日期、狀態、id 的前幾個字元和標題。輸入要處理的頁面編號，以空格或逗號分隔；什麼都不輸入直接按 Enter 就會取消。`make hide` 只列出顯示中的頁面，`make unhide` 只列出隱藏的頁面。
+
+- **要部署後才生效。** 在終端機執行時，兩個指令都會詢問 `Deploy now? [y/N]`，預設為否。否則請自行執行 `make deploy`。
+- **狀態存放的位置。** 隱藏的 id 記在 repository 根目錄的 `.hidden`，每行一個。git 會忽略它，而且它在 `public/` 之外，所以永遠不會被 commit 或部署。頁面資料夾仍留在 `public/p/`，`make list` 會把每個頁面標成 `visible` 或 `hidden`。如果 `.hidden` 存在但無法讀取，`make list` 會顯示 `unknown` 並以錯誤結束。
+- **部署。** `make deploy` 上傳時會排除隱藏頁面，並印出排除了幾個。`.hidden` 裡有 id 在 `public/p/` 找不到資料夾時，它會發出警告，列出這類 id 的數量，以及其中幾個在 `.trash/`。如果 `.hidden` 無法讀取，或有一行不是 32 字元的小寫頁面 id，它會停止、不部署，所以損壞的清單不會讓隱藏頁面重新發布。
+- **網址不變。** 重新開放的頁面保留原本的 id，所以網址和之前一樣。
+- **隱藏不等於撤銷。** 每個較舊的部署都保有自己的 `https://<hash>.<project>.pages.dev` 網址，在你刪除該部署之前，仍然會提供你已隱藏的頁面。請參考[移除頁面](#移除頁面)。隱藏也無法讓已外流的連結變得安全：拿到連結的人可能早已存下頁面。
+- **從 dashboard 上傳會發布隱藏頁面**，因為它們的資料夾仍在 `public/p/`。`make check` 會對此發出警告。請用 `make deploy` 部署。
+
 ## 移除頁面
 
 ```bash
@@ -194,6 +221,8 @@ make remove ID=<page id>
 ```
 
 這會把頁面資料夾移到 `.trash/<id>/`。git 會忽略這個資料夾，`make deploy` 也不會上傳它。接著執行 `make deploy`。如果 `.trash/<id>` 已經存在，`make remove` 會停止，不做任何變更。
+
+如果頁面原本是隱藏的，它的 id 會留在 `.hidden`。因此從 `.trash/` 復原的頁面仍然是隱藏的，要執行 `make unhide` 後才會重新上線。如果頁面還在 `.trash/`、只想把它的 id 從 `.hidden` 移除，執行 `make unhide ID=<page id>` 即可；資料夾不在也能執行。
 
 要復原頁面，把它移回去再部署一次：
 

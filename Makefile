@@ -15,7 +15,7 @@ BASE_URL := $(or $(CUBBY_BASE_URL),$(if $(PROJECT),https://$(PROJECT).pages.dev)
 PORT ?= 8000
 WRANGLER := npx --yes wrangler@4
 
-.PHONY: help new fix list preview check deploy pull remove deployments delete-deployment login create-project
+.PHONY: help new fix list hide unhide preview check deploy pull remove deployments delete-deployment login create-project
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  make %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -32,14 +32,27 @@ fix: ## Re-add the doctype and meta tags after replacing a page's files: ID=<pag
 	@test -n "$(ID)" || test -d public/p || { echo "error: public/p does not exist" >&2; exit 1; }
 	@find "public/p/$(ID)" -name '*.html' -exec python3 scripts/add-meta.py {} +
 
-list: ## List pages with date added, title and URL
-	@for dir in public/p/*/; do \
+list: ## List pages with date added, status (visible or hidden), title and URL
+	@hidden_ok=true; \
+	if [[ ( -e .hidden || -L .hidden ) && ! ( -f .hidden && -r .hidden ) ]]; then hidden_ok=false; fi; \
+	for dir in public/p/*/; do \
 	  [ -d "$$dir" ] || continue; \
 	  id=$$(basename "$$dir"); \
 	  title=$$(sed -n 's:.*<title>\(.*\)</title>.*:\1:p' "$$dir/index.html" | head -n 1); \
 	  added=$$(date -r "$$dir" +%F); \
-	  printf '%-11s %s\n            %s\n' "$$added" "$${title:-(no title)}" "$(BASE_URL)/p/$$id/"; \
-	done
+	  status=visible; grep -Eqs "^[[:space:]]*$$id[[:space:]]*$$" .hidden && status=hidden; \
+	  $$hidden_ok || status=unknown; \
+	  printf '%-11s %-8s %s\n            %s\n' "$$added" "$$status" "$${title:-(no title)}" "$(BASE_URL)/p/$$id/"; \
+	done; \
+	$$hidden_ok || { echo "error: .hidden exists but cannot be read, so each page's status is unknown" >&2; exit 1; }
+
+hide: ## Leave pages out of the next deploy: ID=<page id>, or pick from a menu
+	@[[ -z "$(ID)" || "$(ID)" =~ ^[0-9a-f]{32}$$ ]] || { echo "usage: make hide [ID=<32-character page id>]" >&2; exit 2; }
+	@CUBBY_MAKE="$(MAKE)" python3 scripts/hide.py hide $(if $(ID),"$(ID)")
+
+unhide: ## Re-open hidden pages on the next deploy: ID=<page id>, or pick from a menu
+	@[[ -z "$(ID)" || "$(ID)" =~ ^[0-9a-f]{32}$$ ]] || { echo "usage: make unhide [ID=<32-character page id>]" >&2; exit 2; }
+	@CUBBY_MAKE="$(MAKE)" python3 scripts/hide.py unhide $(if $(ID),"$(ID)")
 
 preview: ## Serve public/ on localhost (PORT=8000; no _headers or Pages routing)
 	@echo "Serving public/ at http://localhost:$(PORT) (Ctrl-C to stop)"
@@ -63,6 +76,7 @@ remove: ## Move a page folder to .trash/: ID=<page id>
 	@mkdir -p .trash && mv "public/p/$(ID)" ".trash/$(ID)"
 	@echo "Moved public/p/$(ID) to .trash/$(ID). Next: make deploy, then delete older deployments (make deployments)."
 	@echo "To restore it: mv .trash/$(ID) public/p/"
+	@! grep -Eqs "^[[:space:]]*$(ID)[[:space:]]*$$" .hidden || echo "It stays in .hidden, so a restored copy is still hidden. To publish it again after restoring: make unhide ID=$(ID)"
 
 deployments: ## List deployments on Cloudflare (older ones still serve removed pages)
 	@test -n "$(PROJECT)" || { echo "error: set CUBBY_PAGES_PROJECT in .env.local, or pass PROJECT=<name>" >&2; exit 2; }

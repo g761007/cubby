@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Check public/ against cubby's noindex and privacy rules. Exits 1 on any error."""
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -71,6 +73,39 @@ if pages_dir.is_dir():
         if not (entry / "index.html").is_file():
             errors.append(f"{rel(entry)}: missing index.html")
         ids.append(entry.name)
+
+# .hidden (outside public/) lists pages that deploy.sh leaves out of the upload.
+# It holds page ids, so it must stay ignored by git.
+hidden_file = root / ".hidden"
+try:
+    ignored = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", ".hidden"], capture_output=True).returncode
+except OSError:  # git is not installed
+    ignored = None
+if ignored == 1:
+    errors.append(".hidden is not ignored by git; restore the .hidden lines in .gitignore")
+elif ignored != 0:
+    warnings.append("could not ask git whether .hidden is ignored")
+if os.path.lexists(hidden_file):
+    hidden = set()
+    try:
+        lines = hidden_file.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        lines = []
+        errors.append(".hidden exists but cannot be read")
+    for line in lines:
+        value = line.strip()
+        if not value:
+            continue
+        if re.fullmatch(r"[0-9a-f]{32}", value):
+            hidden.add(value)
+        else:
+            errors.append(".hidden: a line is not a 32-character lowercase page id")
+    present = len(hidden & set(ids))
+    if present:
+        warnings.append(
+            f"{present} hidden page(s) are still in public/p/: deploy.sh leaves them out, "
+            "but a dashboard upload of public/ would publish them"
+        )
 
 
 def meta_content(html, name):
