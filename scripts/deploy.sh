@@ -71,9 +71,12 @@ if [[ -e "$hidden_file" || -L "$hidden_file" ]]; then
 fi
 
 # Upload a clean copy: Finder's .DS_Store files list file names, which are page ids.
+# Git metadata never belongs on the site either (make check also refuses it).
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-rsync -a --exclude '.DS_Store' --exclude '._*' ${excludes[@]+"${excludes[@]}"} "$public/" "$stage/"
+rsync -a --exclude '.DS_Store' --exclude '._*' \
+  --exclude '.git' --exclude '.gitmodules' --exclude '.gitignore' --exclude '.gitattributes' --exclude '.github' \
+  ${excludes[@]+"${excludes[@]}"} "$public/" "$stage/"
 
 cd "$root"
 npx --yes wrangler@4 pages deploy "$stage" \
@@ -82,3 +85,8 @@ npx --yes wrangler@4 pages deploy "$stage" \
   --commit-hash "$(git rev-parse HEAD)" \
   --commit-message "$(git log -1 --format=%s)" \
   --commit-dirty="$dirty"
+
+# Deploys never back up on their own; remind the owner when a backup is set up.
+if [[ -n "${CUBBY_BACKUP_DIR:-}" ]]; then
+  echo "Reminder: run make backup to save the pages to your backup repository."
+fi

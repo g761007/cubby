@@ -15,7 +15,7 @@ BASE_URL := $(or $(CUBBY_BASE_URL),$(if $(PROJECT),https://$(PROJECT).pages.dev)
 PORT ?= 8000
 WRANGLER := npx --yes wrangler@4
 
-.PHONY: help new fix list hide unhide preview check deploy pull remove deployments delete-deployment login create-project
+.PHONY: help new fix list hide unhide preview check deploy pull backup restore remove deployments delete-deployment login create-project
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  make %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -59,15 +59,21 @@ preview: ## Serve public/ on localhost (PORT=8000; no _headers or Pages routing)
 	@python3 -m http.server $(PORT) --bind 127.0.0.1 --directory public
 
 check: ## Check public/ against the noindex and privacy rules
-	@python3 scripts/check.py
+	@CUBBY_BACKUP_DIR="$(CUBBY_BACKUP_DIR)" python3 scripts/check.py
 
 deploy: check ## Run check, then deploy public/ to Cloudflare Pages
-	@CUBBY_PAGES_PROJECT="$(PROJECT)" scripts/deploy.sh
+	@CUBBY_PAGES_PROJECT="$(PROJECT)" CUBBY_BACKUP_DIR="$(CUBBY_BACKUP_DIR)" scripts/deploy.sh
 
 pull: ## Download pages from the site: ID=<page id> or IDS=<file>; FORCE=1 overwrites
 	@test -n "$(ID)$(IDS)" || { echo "usage: make pull ID=<page id> | IDS=<file of page ids or URLs> [FORCE=1]" >&2; exit 2; }
 	@test -n "$(BASE_URL)" || { echo "error: set CUBBY_PAGES_PROJECT or CUBBY_BASE_URL in .env.local, or pass BASE_URL=<url>" >&2; exit 2; }
 	@python3 scripts/pull.py $(if $(filter 1,$(FORCE)),--force) $(if $(IDS),--ids-file "$(IDS)") "$(BASE_URL)" $(if $(ID),"$(ID)")
+
+backup: ## Mirror every page and .hidden into the git repo at CUBBY_BACKUP_DIR; push only if it is private
+	@CUBBY_BACKUP_DIR="$(CUBBY_BACKUP_DIR)" python3 scripts/backup.py backup
+
+restore: ## Copy pages from the backup at CUBBY_BACKUP_DIR into public/p/; FORCE=1 overwrites
+	@CUBBY_BACKUP_DIR="$(CUBBY_BACKUP_DIR)" python3 scripts/backup.py restore $(if $(filter 1,$(FORCE)),--force)
 
 remove: ## Move a page folder to .trash/: ID=<page id>
 	@[[ "$(ID)" =~ ^[0-9a-f]{32}$$ ]] || { echo "usage: make remove ID=<32-character page id>" >&2; exit 2; }

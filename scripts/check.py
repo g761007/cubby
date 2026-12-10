@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
@@ -60,6 +61,21 @@ for path in public.rglob("*"):
     if path.name == ".DS_Store" or path.name.startswith("._"):
         warnings.append(f"{rel(path)}: deploy.sh skips it, but a dashboard upload would publish it")
 
+# Git metadata in public/ would be published by a dashboard upload. Symlinks are
+# refused because Wrangler follows them and can upload files from outside public/.
+GIT_NAMES = {".git", ".gitmodules", ".gitignore", ".gitattributes", ".github"}
+if public.is_symlink():
+    errors.append("public is a symlink; Wrangler would upload whatever it points to")
+for current, dirs, files in os.walk(public):
+    for name in sorted(dirs + files):
+        path = Path(current) / name
+        if path.is_symlink():
+            errors.append(f"{rel(path)}: symlinks are not allowed in public/; Wrangler follows them"
+                          " and can upload files from outside public/")
+        elif name in GIT_NAMES:
+            errors.append(f"{rel(path)}: git metadata does not belong in public/; a dashboard upload would publish it")
+    dirs[:] = [d for d in dirs if d not in GIT_NAMES and not (Path(current) / d).is_symlink()]
+
 # Page folders: 32-char lowercase hex ids, each with an index.html.
 ids = []
 if pages_dir.is_dir():
@@ -85,8 +101,8 @@ if ignored == 1:
     errors.append(".hidden is not ignored by git; restore the .hidden lines in .gitignore")
 elif ignored != 0:
     warnings.append("could not ask git whether .hidden is ignored")
+hidden = set()
 if os.path.lexists(hidden_file):
-    hidden = set()
     try:
         lines = hidden_file.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
@@ -106,6 +122,48 @@ if os.path.lexists(hidden_file):
             f"{present} hidden page(s) are still in public/p/: deploy.sh leaves them out, "
             "but a dashboard upload of public/ would publish them"
         )
+
+# Repository checks: page ids must never reach a tracked file, the ignore rules
+# that keep pages out of git must hold, and the backup must live elsewhere.
+def git(*args):
+    """Return git's exit code and output, or None when git is not installed."""
+    try:
+        proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    except OSError:
+        return None
+    return proc.returncode, proc.stdout
+
+
+page_ids = sorted({i for i in ids if re.fullmatch(r"[0-9a-f]{32}", i)} | hidden)
+if page_ids:
+    with tempfile.NamedTemporaryFile("w", prefix="cubby-ids.", encoding="utf-8") as id_list:
+        id_list.write("".join(i + "\n" for i in page_ids))
+        id_list.flush()
+        found = git("grep", "-l", "-F", "-f", id_list.name)
+    if found is None or found[0] not in (0, 1):
+        warnings.append("could not ask git whether tracked files mention a page id")
+    elif found[0] == 0:
+        names = found[1].split()
+        errors.append(f"{len(names)} tracked file(s) contain a page id, which would publish it with the repository: "
+                      + ", ".join(names))
+for path in ("public/p/", ".trash/"):
+    result = git("check-ignore", "-q", "--no-index", path + "cubby-check")
+    tracked = git("ls-files", "--", path)
+    if result is None or tracked is None or result[0] not in (0, 1):
+        warnings.append(f"could not ask git whether {path} is ignored")
+    elif result[0] == 1:
+        errors.append(f"{path} is not ignored by git; restore its line in .gitignore")
+    elif tracked[1].strip():
+        errors.append(f"git tracks files in {path}; remove them with git rm -r --cached {path}")
+if (root / ".gitmodules").exists():
+    errors.append(".gitmodules exists; cubby does not use submodules, and one could point at a page backup")
+backup_value = os.environ.get("CUBBY_BACKUP_DIR", "").strip()
+if backup_value:
+    backup_path = Path(os.path.expanduser(backup_value))
+    backup_path = Path(os.path.realpath(backup_path if backup_path.is_absolute() else root / backup_path))
+    real_root = Path(os.path.realpath(root))
+    if backup_path == real_root or real_root in backup_path.parents:
+        errors.append("CUBBY_BACKUP_DIR is inside the cubby folder; move the backup checkout outside it")
 
 
 def meta_content(html, name):
